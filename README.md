@@ -13,3 +13,6 @@ Owner commands: /security enabled, /backup action (save/list), /style theme, /ve
 
 ## Dashboard (v1.3.0)
 In Railway generate a public domain for the bot service, target port 3000 (or PORT). Set DISCORD_CLIENT_ID to the application ID, DISCORD_CLIENT_SECRET to the OAuth2 client secret, and DASHBOARD_URL to the HTTPS public origin. In Discord Developer Portal > OAuth2 add the exact redirect https://YOUR-DOMAIN/callback. Redeploy. Only actual server owners can access their installed servers. Sessions expire after one hour or restart. Dashboard supports editing existing protection flags and filters, and viewing cases, applications, tickets, backups and managed channels/roles. Setup, application decisions, backup restoration and other actions remain Discord commands. No license. No Minecraft plugin. Live OAuth and database testing required.
+
+## 1.4.0
+Redesigned responsive dashboard, section navigation, server icons, logout, readiness endpoint `/health`, and explicit missing OAuth configuration response. Existing owner-only access and settings remain. Live OAuth testing required.
