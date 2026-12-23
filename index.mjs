@@ -55,4 +55,6 @@ const spam=new Map();client.on(Events.MessageCreate,async m=>{try{if(!m.guild||m
 const joins=new Map();
 client.on(Events.GuildMemberAdd,async m=>{try{const cfg=(await get(m.guild.id))?.config;if(!cfg)return;if(cfg.roles?.Unverified&&!m.user.bot)await m.roles.add(cfg.roles.Unverified);if(!cfg.security)return;const now=Date.now(),recent=(joins.get(m.guild.id)??[]).filter(t=>now-t<10000);recent.push(now);joins.set(m.guild.id,recent);if(recent.length===8){if(cfg.guard)await panic(m.guild,cfg,true);const log=m.guild.channels.cache.get(cfg.channels?.['🚨・security-logs']);await log?.send({embeds:[embed('Raid alert','8 joins within 10 seconds. Review new members and consider lockdown.')]});}}catch(e){console.error(e);}});
 client.on(Events.GuildAuditLogEntryCreate,async(entry,g)=>{try{const cfg=(await get(g.id))?.config;if(!cfg?.security||entry.executorId===client.user.id)return;const log=g.channels.cache.get(cfg.channels?.['🚨・security-logs']);await log?.send({embeds:[embed('Audit activity',`Action: ${entry.action} | Actor: ${entry.executorId??'unknown'} | Target: ${entry.targetId??'unknown'}`)]});}catch(e){console.error(e);}});
+import {startDashboard} from "./dashboard.mjs";
+startDashboard({client,db});
 client.login(process.env.DISCORD_TOKEN);
