@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node index.mjs",
-    "check": "node --check index.mjs && node --check dashboard.mjs && node --check support.mjs && node --check security.mjs && node --check workspace.mjs && node --check expansion.mjs && node --check management.mjs && node --check templates.mjs"
+    "check": "node --check index.mjs && node --check dashboard.mjs && node --check support.mjs && node --check security.mjs && node --check workspace.mjs && node --check expansion.mjs && node --check management.mjs && node --check templates.mjs && node --check reset.mjs"
   },
   "engines": {
     "node": ">=22"

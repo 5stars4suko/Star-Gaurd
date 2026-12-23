@@ -25,3 +25,6 @@ Use /ticketsetup channel support to post a panel. /role move role position chang
 
 ## 2.0.0 beta 1
 /template action:list, preview, setup (confirm: APPLY). 25 presets including existing Creator SMP via /smp action:setup. Existing channels are preserved. Templates create basic channels and roles; configure panels and security separately. No dashboard template editor or custom import/export yet. Test in a spare server.
+
+### Server reset
+`/server reset confirm:RESET` permanently deletes channels, categories and removable roles. Only the server owner can run it. Star Guard needs Administrator and a high role. Discord-managed roles, @everyone, roles assigned to Star Guard and roles above its hierarchy remain. Discord may reject deletion of protected community channels. Existing dashboard/database records are retained; reconfigure integrations after reset. Test in a disposable server first.
