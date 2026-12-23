@@ -16,3 +16,12 @@ In Railway generate a public domain for the bot service, target port 3000 (or PO
 
 ## 1.4.0
 Redesigned responsive dashboard, section navigation, server icons, logout, readiness endpoint `/health`, and explicit missing OAuth configuration response. Existing owner-only access and settings remain. Live OAuth testing required.
+
+## v1.5.0
+Use /ticketsetup channel support to post a panel. /role move role position changes hierarchy. Dashboard includes equivalent forms. Bot needs Manage Roles and Manage Channels. Ticket panels support claim and close; transcripts and drag-and-drop are not implemented.
+
+## 1.9.0 incremental management module
+`/staff` and `/creator` use an action selector. Staff requests, warnings, strikes, quota/hierarchy notes, creator scheduling and season notes are stored in PostgreSQL. Owner can review pending requests via staff approval (detail approved/denied); approval changes record status only. Promotion/demotion adds/removes a selected manageable non-admin role. Activity counts existing moderation cases, not streaming activity. Creator recording creates a restricted voice channel; automatic cleanup is not implemented. Questionnaire, scoring, interview, waitlist and season actions are records only, not automated workflows. No destructive reset command, external notifications or new dashboard controls in this build. Live testing required.
+
+## 2.0.0 beta 1
+/template action:list, preview, setup (confirm: APPLY). 25 presets including existing Creator SMP via /smp action:setup. Existing channels are preserved. Templates create basic channels and roles; configure panels and security separately. No dashboard template editor or custom import/export yet. Test in a spare server.
