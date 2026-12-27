@@ -1,5 +1,7 @@
 import {SlashCommandBuilder,PermissionFlagsBits as P,ChannelType as C,ActionRowBuilder,ButtonBuilder,ButtonStyle,EmbedBuilder,ModalBuilder,TextInputBuilder,TextInputStyle,MessageFlags} from 'discord.js';
-import {interactionAdmin} from './permissions.mjs';
+import {interactionAdmin,guildAdmin} from './permissions.mjs';
+import {defaultAcceptance,validateAcceptance,deliverAcceptance,renderAcceptance} from './application-acceptance.mjs';
+import {escapeHTML as e} from './beta7-policy.mjs';
 import {applicationForms,activeStates,nextState,staffAllowed,canAcknowledge,validateAnswers} from './application-flow.mjs';
 const prefix='sgapp:';
 const quiet={parse:[]};
@@ -161,8 +163,11 @@ async function handleAction(i,db,action,id,reason){
    await updateState(db,a,'accepted',i.user.id);
    // Disable stale controls (including the acknowledgement message).
    if(i.message)await i.message.edit({components:[]}).catch(()=>{});
-   await privateReply(i,'Rules acknowledged! You have received the SMP Member role. Welcome to the SMP.');
-   await member.send({content:'Welcome to '+g.name+'! Your SMP application has been accepted and your SMP Member role granted.',allowedMentions:quiet}).catch(()=>{});
+   let delivery;try{const settings=await getApplicationConfig(db,g.id);delivery=await deliverAcceptance(member,settings?.acceptance_dm||defaultAcceptance,{server:g.name,user:'<@'+a.applicant+'>',ign:a.answers?.ign||''});}catch{delivery={status:'error'};}
+   await db.query('UPDATE sg_application_requests SET acceptance_dm_delivery=$3 WHERE guild=$1 AND id=$2',[g.id,a.id,delivery.status]).catch(()=>{});
+   const welcome='Rules acknowledged! You have received the SMP Member role. Welcome to the SMP.';
+   // Never post a private invite to the ticket or the public application panel.
+   await privateReply(i,welcome+(delivery.status==='sent'?' Check your DMs for your welcome message.':delivery.status==='failed'?' Your DMs are unavailable. Here is your private welcome message instead:\n\n'+delivery.content:delivery.status==='error'?' The welcome message could not be delivered. Please contact staff.':''));
    await ch.delete('Application accepted and rules acknowledged').catch(e=>console.error('Application close',e.message));
   }
  });
@@ -171,18 +176,21 @@ export async function installApplications(client,db,commands){
  await db.query(`CREATE TABLE IF NOT EXISTS sg_application_config(guild text PRIMARY KEY,staff_roles text[] NOT NULL,member_role text NOT NULL,rules_channel text NOT NULL,public_category text,review_category text,requirements_channel text,apply_channel text,requirements_message text,panel_message text);
  CREATE TABLE IF NOT EXISTS sg_application_requests(id bigserial PRIMARY KEY,guild text NOT NULL,applicant text NOT NULL,kind text NOT NULL,answers jsonb NOT NULL,staff_roles text[] NOT NULL,member_role text NOT NULL,rules_channel text NOT NULL,status text NOT NULL,channel text,message text,reviewer text,reason text,created timestamptz DEFAULT now(),updated timestamptz DEFAULT now());
  ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS integrated boolean NOT NULL DEFAULT false;
+ ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS acceptance_dm jsonb;
+ ALTER TABLE sg_application_requests ADD COLUMN IF NOT EXISTS acceptance_dm_delivery text;
  CREATE UNIQUE INDEX IF NOT EXISTS sg_app_one_active ON sg_application_requests(guild,applicant) WHERE status IN ('creating','pending','interview','awaiting_rules');`);
  const command=new SlashCommandBuilder().setName('apply').setDescription('Standalone SMP applications').setDMPermission(false).addSubcommand(s=>{
   s.setName('setup').setDescription('Create standalone application channels and panel (Administrator)').addRoleOption(o=>o.setName('smp_member').setDescription('Role granted after acknowledging rules').setRequired(true)).addChannelOption(o=>o.setName('rules').setDescription('Existing rules channel (applicants must be able to read it)').addChannelTypes(C.GuildText,C.GuildAnnouncement).setRequired(true)).addRoleOption(o=>o.setName('staff').setDescription('Application review staff role').setRequired(true));
   for(let n=2;n<=8;n++)s.addRoleOption(o=>o.setName('staff_'+n).setDescription('Additional application staff role '+n));
   return s.addStringOption(o=>o.setName('requirements').setDescription('Optional custom application requirements text').setMaxLength(2500));
- }).addSubcommand(s=>s.setName('status').setDescription('See your latest application status and denial feedback')).addSubcommand(s=>s.setName('repair').setDescription('Repair a private application ticket (configured staff)').addStringOption(o=>o.setName('id').setDescription('Application ID').setRequired(true)));
+ }).addSubcommand(s=>s.setName('acceptance').setDescription('Configure the private post-acceptance welcome DM (Administrator)').addStringOption(o=>o.setName('message').setDescription('Welcome text; supports {server}, {user}, {ign}, {invite}').setMaxLength(1400).setRequired(true)).addStringOption(o=>o.setName('invite').setDescription('Optional HTTPS private server invite; omit to clear').setMaxLength(400)).addBooleanOption(o=>o.setName('enabled').setDescription('Send the welcome DM (defaults to true)'))).addSubcommand(s=>s.setName('status').setDescription('See your latest application status and denial feedback')).addSubcommand(s=>s.setName('repair').setDescription('Repair a private application ticket (configured staff)').addStringOption(o=>o.setName('id').setDescription('Application ID').setRequired(true)));
  commands.push(command);
  return async i=>{
   if(!i.guild)return false;
   if(i.isChatInputCommand()&&i.commandName==='apply'){
    const sub=i.options.getSubcommand();
    if(sub==='setup'){if([...lockSet].some(k=>k.startsWith('submit:'+i.guildId+':')))throw Error('An application is being submitted; try setup again shortly.');if(!interactionAdmin(i))throw Error('Administrator permission required');await i.deferReply({flags:MessageFlags.Ephemeral});await inLock('setup:'+i.guildId,async()=>privateReply(i,await configure(i.guild,db,standaloneOptions(i))));return true;}
+   if(sub==='acceptance'){if(!interactionAdmin(i))throw Error('Administrator permission required');await i.deferReply({flags:MessageFlags.Ephemeral});await saveAcceptance(db,i.guildId,{enabled:i.options.getBoolean('enabled')??true,message:i.options.getString('message',true),invite:i.options.getString('invite')||''});await privateReply(i,'Acceptance DM settings saved. They apply after the applicant acknowledges the rules and receives the SMP member role.');return true;}
    if(sub==='repair'){
     const a=await getRequest(db,i.guildId,i.options.getString('id'));if(!a)throw Error('Application not found.');
     const m=await i.guild.members.fetch({user:i.user.id,force:true});if(!staffAllowed(roleIds(m),a.staff_roles,i.user.id,a.applicant))throw Error('Only configured application staff may repair tickets.');
@@ -200,7 +208,18 @@ export async function installApplications(client,db,commands){
      await privateReply(i,'Application permissions and controls repaired.');
     });return true;
    }
-   if(sub==='status'){const a=(await db.query('SELECT id,kind,status,reason,channel FROM sg_application_requests WHERE guild=$1 AND applicant=$2 ORDER BY id DESC LIMIT 1',[i.guildId,i.user.id])).rows[0];await privateReply(i,a?'Application #'+a.id+' — '+applicationForms[a.kind]?.label+'\nStatus: '+a.status+(a.reason?'\nFeedback: '+a.reason:'')+(activeStates.includes(a.status)&&a.channel?'\nChannel: <#'+a.channel+'>':''):'You have not submitted an application.');return true;}
+   if(sub==='status'){
+    await i.deferReply({flags:MessageFlags.Ephemeral});
+    const a=(await db.query('SELECT id,kind,status,reason,channel,answers,member_role,acceptance_dm_delivery FROM sg_application_requests WHERE guild=$1 AND applicant=$2 ORDER BY id DESC LIMIT 1',[i.guildId,i.user.id])).rows[0];
+    let details=a?'Application #'+a.id+' — '+applicationForms[a.kind]?.label+'\nStatus: '+a.status+(a.reason?'\nFeedback: '+a.reason:'')+(activeStates.includes(a.status)&&a.channel?'\nChannel: <#'+a.channel+'>':''):'You have not submitted an application.';
+    // Only an accepted applicant who still holds the admission role can retrieve a failed DM.
+    if(a?.status==='accepted'&&['failed','error'].includes(a.acceptance_dm_delivery)){
+     const cfg=await getApplicationConfig(db,i.guildId),member=await i.guild.members.fetch({user:i.user.id,force:true});
+     const dm=cfg?.acceptance_dm||defaultAcceptance;
+     if(cfg?.member_role===a.member_role&&member.roles.cache.has(a.member_role)&&dm.enabled){try{details+='\n\n'+renderAcceptance(dm,{server:i.guild.name,user:'<@'+i.user.id+'>',ign:a.answers?.ign||''});}catch{details+='\nPlease contact staff for your welcome message.';}}
+    }
+    await privateReply(i,details);return true;
+   }
   }
   if(!(i.isButton()||i.isModalSubmit())||!i.customId.startsWith(prefix))return false;
   const [action,value]=i.customId.slice(prefix.length).split(':');
@@ -215,4 +234,19 @@ export async function installApplications(client,db,commands){
   else throw Error('Invalid application action');
   return true;
  };
+}
+
+async function saveAcceptance(db,guild,settings){
+ const c=validateAcceptance(settings);
+ const result=await db.query('UPDATE sg_application_config SET acceptance_dm=$2 WHERE guild=$1',[guild,c]);
+ if(!result.rowCount)throw Error('Run /apply setup or /smp action:setup first.');
+}
+export async function acceptanceDashboard({g,db,s}){
+ const cfg=await getApplicationConfig(db,g.id),c=cfg?.acceptance_dm||defaultAcceptance;
+ return `<section id="acceptance-dm"><h2>SMP acceptance DM</h2><p class="muted">Sent privately after the accepted applicant acknowledges the rules and receives the SMP member role. The invite is never posted in an application ticket or public panel.</p>${cfg?`<form method="post"><input type="hidden" name="csrf" value="${e(s.csrf)}"><input type="hidden" name="action" value="acceptance-dm"><label><input type="checkbox" name="enabled" ${c.enabled?'checked':''}>Send acceptance DM</label><label class="field">Welcome message<textarea name="message" rows="6" maxlength="1400" required>${e(c.message)}</textarea></label><p class="muted">Placeholders: {server}, {user}, {ign}, {invite}. If {invite} is not in the message, the invite is appended automatically.</p><label class="field">Private server invite (optional)<input name="invite" type="url" maxlength="400" placeholder="https://discord.gg/..." value="${e(c.invite)}"></label><p class="muted">If the applicant has DMs disabled, the message is shown only to them in a private interaction response, and eligible applicants can retrieve it with /apply status.</p><button>Save acceptance DM</button></form>`:'<p>Run /apply setup or /smp action:setup first.</p>'}</section>`;
+}
+export async function acceptanceAction({g,db,s,form}){
+ if(form.get('action')!=='acceptance-dm')return false;
+ if(!await guildAdmin(g,s.user.id))throw Error('Administrator permission required');
+ await saveAcceptance(db,g.id,{enabled:form.has('enabled'),message:form.get('message')||'',invite:form.get('invite')||''});return true;
 }
