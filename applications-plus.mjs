@@ -1,3 +1,4 @@
+import {stopTicketInterview} from "./interviews.mjs";
 import {SlashCommandBuilder,PermissionFlagsBits as P,ChannelType as C,ActionRowBuilder,ButtonBuilder,ButtonStyle,EmbedBuilder,ModalBuilder,TextInputBuilder,TextInputStyle,MessageFlags} from 'discord.js';
 import {interactionAdmin,guildAdmin} from './permissions.mjs';
 import {defaultAcceptance,validateAcceptance,deliverAcceptance,renderAcceptance} from './application-acceptance.mjs';
@@ -142,6 +143,7 @@ async function handleAction(i,db,action,id,reason){
    if(!rules||!safeRole(g,r))throw Error('The configured rules channel or SMP role is missing or invalid. Contact an Administrator.');
    await ch.permissionOverwrites.edit(a.applicant,{SendMessages:false,SendMessagesInThreads:false,AddReactions:false});
    const updated=await updateState(db,a,'awaiting_rules',i.user.id);
+   await stopTicketInterview(db,g.id,a.channel,'smp',a.id).catch(()=>{});
    if(control)await control.edit({components:[]}).catch(()=>{});
    const acknowledgement=await ch.send({content:'<@'+a.applicant+'> **Your application has been accepted!** Read <#'+a.rules_channel+'> and click the button below to acknowledge the rules. You will receive the SMP Member role only after acknowledging.',components:reviewButtons(updated),allowedMentions:{users:[a.applicant]}});
    await db.query('UPDATE sg_application_requests SET message=$3 WHERE guild=$1 AND id=$2',[g.id,a.id,acknowledgement.id]);
@@ -151,6 +153,7 @@ async function handleAction(i,db,action,id,reason){
   if(action==='deny'){
    const detail=String(reason||'').trim();if(detail.length<5||detail.length>1000)throw Error('Enter a denial reason between 5 and 1000 characters.');
    await updateState(db,a,'denied',i.user.id,detail);
+   await stopTicketInterview(db,g.id,a.channel,'smp',a.id).catch(()=>{});
    if(control)await control.edit({components:[]}).catch(()=>{});
    const user=await g.client.users.fetch(a.applicant).catch(()=>null);
    let sent=false;if(user)sent=await user.send({embeds:[embed('Application denied — '+g.name,'**Application #'+a.id+'**\n\n**Reason:**\n'+detail+'\n\nYou may improve your application and apply again.')],allowedMentions:quiet}).then(()=>true,()=>false);

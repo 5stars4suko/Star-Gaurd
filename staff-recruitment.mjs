@@ -1,3 +1,4 @@
+import {stopTicketInterview} from "./interviews.mjs";
 import {createHash} from "node:crypto";
 import {SlashCommandBuilder,PermissionFlagsBits as P,ChannelType as C,MessageFlags,ActionRowBuilder,ButtonBuilder,ButtonStyle,StringSelectMenuBuilder,ModalBuilder,TextInputBuilder,TextInputStyle,EmbedBuilder} from 'discord.js';
 import {interactionAdmin,guildAdmin} from './permissions.mjs';
@@ -134,6 +135,7 @@ async function transition(i,db,id,action,detail){
   const p=await approval(g,db,current,i.user.id),rules=await fetchRules(g,p.c.rules_channel,p.member);
   await i.channel.permissionOverwrites.edit(a.applicant,{SendMessages:false,SendMessagesInThreads:false,AddReactions:false});
   const updated=(await db.query("UPDATE sg_staff_requests SET status='awaiting_rules',reviewer=$3,rules_channel=$4,grant_mode=$5,role_permissions=$6,updated=now() WHERE guild=$1 AND id=$2 AND status='interview' RETURNING *",[g.id,id,i.user.id,rules.id,p.mode,p.bits])).rows[0];if(!updated)throw Error('Application status changed.');
+  await stopTicketInterview(db,g.id,a.channel,'staff',a.id).catch(()=>{});
   await postAck(g,db,i.channel,updated);
   const u=await g.client.users.fetch(a.applicant).catch(()=>null);if(u)await u.send({content:'Your staff application for '+a.position_name+' was accepted! Read the staff rules and acknowledge them in <#'+a.channel+'>.',allowedMentions:quiet}).catch(()=>{});
   return reply(i,'Accepted. Waiting for applicant to acknowledge the rules.'+(p.mode==='manual'?' This privileged role requires manual assignment afterward.':''));
@@ -141,6 +143,7 @@ async function transition(i,db,id,action,detail){
  if(action==='interview')await i.channel.permissionOverwrites.edit(a.applicant,{ViewChannel:true,ReadMessageHistory:true,SendMessages:true,AttachFiles:true,EmbedLinks:true,AddReactions:null});
  const result=(await db.query('UPDATE sg_staff_requests SET status=$3,reviewer=$4,reason=$5,updated=now() WHERE guild=$1 AND id=$2 AND status=$6 RETURNING *',[g.id,id,next,i.user.id,feedback||null,current.status])).rows[0];if(!result)throw Error('Application status changed');
  if(action==='interview'){await refresh(db,i.channel,result);await i.channel.send({content:'<@'+a.applicant+'> You have advanced to an interview! You can now talk with the recruitment team.',allowedMentions:{users:[a.applicant]}});return reply(i,'Interview started.');}
+ await stopTicketInterview(db,g.id,a.channel,'staff',a.id).catch(()=>{});
  const m=await i.channel.messages.fetch(a.message).catch(()=>null);if(m)await m.edit({components:[]}).catch(()=>{});const user=await g.client.users.fetch(a.applicant).catch(()=>null);
  const sent=user?await user.send({content:'Your staff application for '+a.position_name+' was denied. Reason: '+feedback+'\nYou may improve and apply again.',allowedMentions:quiet}).then(()=>true,()=>false):false;
  await reply(i,'Application denied.'+(sent?' Applicant notified.':' Applicant can retrieve the decision with /staffapply status (DM failed).'));
