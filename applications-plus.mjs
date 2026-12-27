@@ -1,6 +1,7 @@
 import {SlashCommandBuilder,PermissionFlagsBits as P,ChannelType as C,ActionRowBuilder,ButtonBuilder,ButtonStyle,EmbedBuilder,ModalBuilder,TextInputBuilder,TextInputStyle,MessageFlags} from 'discord.js';
 import {interactionAdmin,guildAdmin} from './permissions.mjs';
 import {defaultAcceptance,validateAcceptance,deliverAcceptance,renderAcceptance} from './application-acceptance.mjs';
+import {applicationsOpen,statusChannelIds,defaultAcceptedMessage,renderAccepted,validateAcceptedMessage} from './application-announcements.mjs';
 import {escapeHTML as e} from './beta7-policy.mjs';
 import {applicationForms,activeStates,nextState,staffAllowed,canAcknowledge,validateAnswers} from './application-flow.mjs';
 const prefix='sgapp:';
@@ -14,7 +15,7 @@ const read=[P.ViewChannel,P.ReadMessageHistory];
 const write=[...read,P.SendMessages,P.AttachFiles,P.EmbedLinks];
 const denyWrite=[P.SendMessages,P.SendMessagesInThreads,P.CreatePublicThreads,P.CreatePrivateThreads,P.AddReactions];
 const safeRole=(g,r)=>r&&r.guild?.id===g.id&&r.id!==g.id&&!r.managed&&r.editable&&!r.permissions.any(P.Administrator|P.ManageGuild|P.ManageRoles|P.ManageChannels|P.ManageWebhooks|P.BanMembers|P.KickMembers|P.ModerateMembers);
-const panelPayload=()=>({embeds:[embed('✦・APPLY TO THE SMP','Choose how you would like to apply to our server.\n\n**Video Applications — 50% chance**\nSubmit a video showcasing your personality and content.\n\n**Streamer Applications — 45% chance**\nShare your streaming channel and experience.\n\n**Written Applications — 5% chance**\nAnswer questions about yourself and your plans.\n\nThese are the advertised selection chances, not guaranteed odds. All applications are reviewed by staff.')],components:[row(button('form:video','Video applications',ButtonStyle.Primary),button('form:streamer','Streamer applications',ButtonStyle.Success),button('form:written','Written applications',ButtonStyle.Secondary))],allowedMentions:quiet});
+const panelPayload=(open=true)=>({embeds:[embed('✦・APPLY TO THE SMP',(open?'':'**Applications are currently closed.**\n\n')+'Choose how you would like to apply to our server.\n\n**Video Applications — 50% chance**\nSubmit a video showcasing your personality and content.\n\n**Streamer Applications — 45% chance**\nShare your streaming channel and experience.\n\n**Written Applications — 5% chance**\nAnswer questions about yourself and your plans.\n\nThese are the advertised selection chances, not guaranteed odds. All applications are reviewed by staff.')],components:[row(button('form:video','Video applications',ButtonStyle.Primary).setDisabled(!open),button('form:streamer','Streamer applications',ButtonStyle.Success).setDisabled(!open),button('form:written','Written applications',ButtonStyle.Secondary).setDisabled(!open))],allowedMentions:quiet});
 const reviewButtons=a=>a.status==='pending'?[row(button('deny:'+a.id,'Deny',ButtonStyle.Danger),button('interview:'+a.id,'Interview',ButtonStyle.Primary))]:a.status==='interview'?[row(button('deny:'+a.id,'Deny',ButtonStyle.Danger),button('accept:'+a.id,'Accept',ButtonStyle.Success))]:a.status==='awaiting_rules'?[row(button('ack:'+a.id,'I acknowledge the rules',ButtonStyle.Success))]:[];
 const staffOverwrites=(g,cfg)=>[{id:g.id,deny:[P.ViewChannel]},{id:g.client.user.id,allow:[...write,P.ManageChannels,P.ManageMessages]},...cfg.staff_roles.map(id=>({id,allow:write}))];
 const applicantOverwrite=(id,interview=false)=>interview?{id,allow:write,deny:[P.CreatePublicThreads,P.CreatePrivateThreads]}:{id,allow:read,deny:denyWrite};
@@ -70,7 +71,7 @@ async function configure(g,db,{memberRole,rules,staff,requirements,preferred={},
  await apply.permissionOverwrites.set(pub);await persist('apply_channel',apply.id);
  const reqMessage=await upsertMessage(req,existing?.requirements_message,{embeds:[embed('✦・APPLICATION REQUIREMENTS',requirementsText+'\n\n**Server rules:** <#'+rules.id+'>\n**Apply:** <#'+apply.id+'>')],allowedMentions:quiet});
  await persist('requirements_message',reqMessage.id);
- const panel=await upsertMessage(apply,existing?.panel_message,panelPayload());
+ const panel=await upsertMessage(apply,existing?.panel_message,panelPayload(integrated?true:existing?.applications_open!==false));
  await db.query(`INSERT INTO sg_application_config(guild,staff_roles,member_role,rules_channel,public_category,review_category,requirements_channel,apply_channel,requirements_message,panel_message)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(guild) DO UPDATE SET staff_roles=EXCLUDED.staff_roles,member_role=EXCLUDED.member_role,rules_channel=EXCLUDED.rules_channel,public_category=EXCLUDED.public_category,review_category=EXCLUDED.review_category,requirements_channel=EXCLUDED.requirements_channel,apply_channel=EXCLUDED.apply_channel,requirements_message=EXCLUDED.requirements_message,panel_message=EXCLUDED.panel_message`,[g.id,staffRoles,memberRole.id,rules.id,publicCategory.id,privateCategory.id,req.id,apply.id,reqMessage.id,panel.id]);
  await db.query('UPDATE sg_application_config SET integrated=$2 WHERE guild=$1',[g.id,integrated]);
@@ -80,9 +81,11 @@ const standaloneOptions=i=>({memberRole:i.options.getRole('smp_member',true),rul
 export async function configureSmpApplications(g,db,cfg){
  const roles=cfg.roles, channels=cfg.channels;
  const staff=['Management','Administrator','Moderator','Trial Moderator'].map(k=>g.roles.cache.get(roles[k]));
- return configure(g,db,{memberRole:g.roles.cache.get(roles['SMP Member']),rules:g.channels.cache.get(channels['📜・rules']),staff,integrated:true,preferred:{public_category:cfg.categories.APPLICATIONS,requirements_channel:channels['📋・requirements'],apply_channel:channels['📝・apply']}});
+ const result=await configure(g,db,{memberRole:g.roles.cache.get(roles['SMP Member']),rules:g.channels.cache.get(channels['📜・rules']),staff,integrated:true,preferred:{public_category:cfg.categories.APPLICATIONS,requirements_channel:channels['📋・requirements'],apply_channel:channels['📝・apply']}});
+ await syncApplicationStatus(g,db);return result;
 }
-async function ensureOpen(db,cfg){if(cfg?.integrated){const g=(await db.query('SELECT config FROM guilds WHERE id=$1',[cfg.guild])).rows[0]?.config;if(!g?.smp)throw Error('SMP applications are closed.');}}
+const guildConfig=async(db,id)=>(await db.query('SELECT config FROM guilds WHERE id=$1',[id])).rows[0]?.config||{};
+async function ensureOpen(db,cfg){if(!applicationsOpen(cfg,cfg?.integrated?await guildConfig(db,cfg.guild):{}))throw Error('SMP applications are closed.');}
 async function submit(i,db,type){
  const g=i.guild,cfg=await getApplicationConfig(db,g.id);if(lockSet.has('setup:'+g.id))throw Error('Application setup is in progress. Try again shortly.');if(!cfg?.panel_message||i.channelId!==cfg.apply_channel)throw Error('Application panel is not configured here.');await ensureOpen(db,cfg);
  const applicant=await g.members.fetch(i.user.id);if(applicant.roles.cache.has(cfg.member_role))throw Error('You already have the SMP member role.');
@@ -91,6 +94,7 @@ async function submit(i,db,type){
  await i.deferReply({flags:MessageFlags.Ephemeral});
  return inLock('submit:'+g.id+':'+i.user.id,async()=>{
   if(lockSet.has('setup:'+g.id))throw Error('Application setup is in progress. Try again shortly.');
+  await ensureOpen(db,await getApplicationConfig(db,g.id));
   const prior=(await db.query('SELECT * FROM sg_application_requests WHERE guild=$1 AND applicant=$2 AND status=ANY($3::text[])',[g.id,i.user.id,activeStates])).rows[0];
   if(prior){await privateReply(i,prior.channel?'You already have an open application: <#'+prior.channel+'>':'Your application is being created. Please contact staff if it is stuck.');return;}
   const parent=await g.channels.fetch(cfg.review_category).catch(()=>null);if(!parent||parent.type!==C.GuildCategory)throw Error('Application review category is missing. Ask an Administrator to run /apply setup.');
@@ -161,6 +165,8 @@ async function handleAction(i,db,action,id,reason){
    if(!rules.permissionsFor(member)?.has(P.ViewChannel|P.ReadMessageHistory))throw Error('You cannot view the configured rules channel yet. Please ask staff to make it visible before acknowledging.');
    await member.roles.add(role,'Acknowledged SMP rules for application #'+a.id);
    await updateState(db,a,'accepted',i.user.id);
+   // The acceptance announcement is independent of DM delivery and never contains the DM template.
+   await announceAccepted(g,db,a).catch(err=>console.error('SMP accepted announcement failed',err.code||'delivery'));
    // Disable stale controls (including the acknowledgement message).
    if(i.message)await i.message.edit({components:[]}).catch(()=>{});
    let delivery;try{const settings=await getApplicationConfig(db,g.id);delivery=await deliverAcceptance(member,settings?.acceptance_dm||defaultAcceptance,{server:g.name,user:'<@'+a.applicant+'>',ign:a.answers?.ign||''});}catch{delivery={status:'error'};}
@@ -177,6 +183,12 @@ export async function installApplications(client,db,commands){
  CREATE TABLE IF NOT EXISTS sg_application_requests(id bigserial PRIMARY KEY,guild text NOT NULL,applicant text NOT NULL,kind text NOT NULL,answers jsonb NOT NULL,staff_roles text[] NOT NULL,member_role text NOT NULL,rules_channel text NOT NULL,status text NOT NULL,channel text,message text,reviewer text,reason text,created timestamptz DEFAULT now(),updated timestamptz DEFAULT now());
  ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS integrated boolean NOT NULL DEFAULT false;
  ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS acceptance_dm jsonb;
+ ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS applications_open boolean NOT NULL DEFAULT true;
+ ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS status_channel text;
+ ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS status_message text;
+ ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS status_message_channel text;
+ ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS accepted_channel text;
+ ALTER TABLE sg_application_config ADD COLUMN IF NOT EXISTS accepted_message text;
  ALTER TABLE sg_application_requests ADD COLUMN IF NOT EXISTS acceptance_dm_delivery text;
  CREATE UNIQUE INDEX IF NOT EXISTS sg_app_one_active ON sg_application_requests(guild,applicant) WHERE status IN ('creating','pending','interview','awaiting_rules');`);
  const command=new SlashCommandBuilder().setName('apply').setDescription('Standalone SMP applications').setDMPermission(false).addSubcommand(s=>{
@@ -184,9 +196,25 @@ export async function installApplications(client,db,commands){
   for(let n=2;n<=8;n++)s.addRoleOption(o=>o.setName('staff_'+n).setDescription('Additional application staff role '+n));
   return s.addStringOption(o=>o.setName('requirements').setDescription('Optional custom application requirements text').setMaxLength(2500));
  }).addSubcommand(s=>s.setName('acceptance').setDescription('Configure the private post-acceptance welcome DM (Administrator)').addStringOption(o=>o.setName('message').setDescription('Welcome text; supports {server}, {user}, {ign}, {invite}').setMaxLength(1400).setRequired(true)).addStringOption(o=>o.setName('invite').setDescription('Optional HTTPS private server invite; omit to clear').setMaxLength(400)).addBooleanOption(o=>o.setName('enabled').setDescription('Send the welcome DM (defaults to true)'))).addSubcommand(s=>s.setName('status').setDescription('See your latest application status and denial feedback')).addSubcommand(s=>s.setName('repair').setDescription('Repair a private application ticket (configured staff)').addStringOption(o=>o.setName('id').setDescription('Application ID').setRequired(true)));
- commands.push(command);
+ const statusSub=s=>s.setDescription('Open or close SMP applications').addStringOption(o=>o.setName('status').setDescription('Application status').setRequired(true).addChoices({name:'open',value:'open'},{name:'close',value:'close'}));
+ const applicationCommand=new SlashCommandBuilder().setName('application').setDescription('Manage SMP application announcements').setDMPermission(false).setDefaultMemberPermissions(P.Administrator)
+ .addSubcommand(s=>statusSub(s.setName('stats'))).addSubcommand(s=>statusSub(s.setName('status')))
+ .addSubcommand(s=>s.setName('setup').setDescription('Configure status and accepted member announcements').addChannelOption(o=>o.setName('status_channel').setDescription('Application status channel').addChannelTypes(C.GuildText,C.GuildAnnouncement).setRequired(true)).addChannelOption(o=>o.setName('accepted_channel').setDescription('Accepted members channel').addChannelTypes(C.GuildText,C.GuildAnnouncement).setRequired(true)).addStringOption(o=>o.setName('accepted_message').setDescription('Public welcome text; supports {user}, {server}, {ign}').setMaxLength(1500)));
+ commands.push(command,applicationCommand);
  return async i=>{
   if(!i.guild)return false;
+  if(i.isChatInputCommand()&&i.commandName==='application'){
+   if(!interactionAdmin(i))throw Error('Administrator permission required.');
+   await i.deferReply({flags:MessageFlags.Ephemeral});
+   await inLock('status:'+i.guildId,async()=>{
+    if(i.options.getSubcommand()==='setup'){
+     const prior=await getApplicationConfig(db,i.guildId);
+     await saveAnnouncements(i.guild,db,{status:i.options.getChannel('status_channel',true).id,accepted:i.options.getChannel('accepted_channel',true).id,message:i.options.getString('accepted_message')??prior?.accepted_message??defaultAcceptedMessage});
+     const result=await syncApplicationStatus(i.guild,db);return privateReply(i,'Application announcement channels saved. '+result);
+    }
+    const result=await setApplicationStatus(i.guild,db,i.options.getString('status',true)==='open');return privateReply(i,result);
+   });return true;
+  }
   if(i.isChatInputCommand()&&i.commandName==='apply'){
    const sub=i.options.getSubcommand();
    if(sub==='setup'){if([...lockSet].some(k=>k.startsWith('submit:'+i.guildId+':')))throw Error('An application is being submitted; try setup again shortly.');if(!interactionAdmin(i))throw Error('Administrator permission required');await i.deferReply({flags:MessageFlags.Ephemeral});await inLock('setup:'+i.guildId,async()=>privateReply(i,await configure(i.guild,db,standaloneOptions(i))));return true;}
@@ -249,4 +277,74 @@ export async function acceptanceAction({g,db,s,form}){
  if(form.get('action')!=='acceptance-dm')return false;
  if(!await guildAdmin(g,s.user.id))throw Error('Administrator permission required');
  await saveAcceptance(db,g.id,{enabled:form.has('enabled'),message:form.get('message')||'',invite:form.get('invite')||''});return true;
+}
+
+async function announcementChannel(g,id,embedRequired=false){
+ if(!id)throw Error('Configure the announcement channel first.');
+ const ch=await g.channels.fetch(id,{force:true});
+ if(ch?.guildId!==g.id||![C.GuildText,C.GuildAnnouncement].includes(ch.type))throw Error('Choose a server text or announcement channel.');
+ const me=await g.members.fetchMe();
+ if(!ch.permissionsFor(me)?.has(P.ViewChannel|P.SendMessages|(embedRequired?(P.EmbedLinks|P.ReadMessageHistory):0n)))throw Error('Star Guard lacks permissions to post in the selected channel.');
+ return ch;
+}
+async function saveAnnouncements(g,db,{status,accepted,message}){
+ const c=await getApplicationConfig(db,g.id);if(!c)throw Error('Run /apply setup or /smp action:setup first.');
+ await announcementChannel(g,status,true);await announcementChannel(g,accepted);
+ const text=validateAcceptedMessage(message);
+ // Separate fields from the private DM configuration; never modify the private invite.
+ await db.query('UPDATE sg_application_config SET status_channel=$2,accepted_channel=$3,accepted_message=$4 WHERE guild=$1',[g.id,status,accepted,text]);
+}
+async function announceAccepted(g,db,a){
+ const c=await getApplicationConfig(db,g.id);if(!c)return;const channels=statusChannelIds(c,await guildConfig(db,g.id));
+ if(!channels.accepted)return;
+ const ch=await announcementChannel(g,channels.accepted);
+ await ch.send(renderAccepted(c.accepted_message??defaultAcceptedMessage,{userId:a.applicant,server:g.name,ign:a.answers?.ign||''}));
+}
+export async function syncApplicationStatus(g,db){
+ const cfg=await getApplicationConfig(db,g.id);if(!cfg)return 'Application system not configured.';
+ const settings=await guildConfig(db,g.id),open=applicationsOpen(cfg,settings),ids=statusChannelIds(cfg,settings);
+ const state=open?'OPEN':'CLOSED',warnings=[];
+ // The persisted switch is authoritative even if message updates fail.
+ try{
+  const panel=await announcementChannel(g,cfg.apply_channel,true);
+  const old=cfg.panel_message?await panel.messages.fetch(cfg.panel_message):null;
+  if(!old||old.author.id!==g.client.user.id)throw Error('Current application panel is missing.');
+  await old.edit(panelPayload(open));
+ }catch(err){warnings.push('Application panel could not be refreshed.');}
+ if(ids.status){
+  try{
+   const ch=await announcementChannel(g,ids.status,true);
+   const payload={embeds:[new EmbedBuilder().setColor(open?0x35c670:0xe04d5c).setTitle('✦・SMP APPLICATION STATUS').setDescription(open?'**Applications are OPEN!**\nYou can submit your application in <#'+cfg.apply_channel+'>.':'**Applications are CLOSED.**\nNew applications are not being accepted at this time. Existing applications can still be reviewed.').setTimestamp()],allowedMentions:quiet};
+   let message=null;
+   if(cfg.status_message&&cfg.status_message_channel===ch.id){try{message=await ch.messages.fetch(cfg.status_message);}catch(err){if(err.code!==10008)throw err;}}
+   if(message?.author.id===g.client.user.id)await message.edit(payload);else message=await ch.send(payload);
+   await db.query('UPDATE sg_application_config SET status_message=$2,status_message_channel=$3 WHERE guild=$1',[g.id,message.id,ch.id]);
+   // A changed destination should not leave an outdated status banner behind.
+   if(cfg.status_message&&cfg.status_message_channel&&cfg.status_message_channel!==ch.id){
+    try{const prev=await g.channels.fetch(cfg.status_message_channel);const old=await prev.messages.fetch(cfg.status_message);if(old.author.id===g.client.user.id)await old.delete();}
+    catch(err){if(![10003,10008].includes(err.code))warnings.push('Old status message could not be removed.');}
+   }
+  }catch(err){warnings.push('Status channel could not be updated. Check its permissions and rerun /application stats.');}
+ }else warnings.push('No status channel configured. Use /application setup.');
+ return 'SMP applications are '+state+'.'+(warnings.length?' '+warnings.join(' '):' Status channel updated.');
+}
+async function setApplicationStatus(g,db,open){
+ const cfg=await getApplicationConfig(db,g.id);if(!cfg)throw Error('Run /apply setup or /smp action:setup first.');
+ if(cfg.integrated)await db.query('INSERT INTO guilds(id,config) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET config=guilds.config || EXCLUDED.config',[g.id,{smp:open}]);
+ else await db.query('UPDATE sg_application_config SET applications_open=$2 WHERE guild=$1',[g.id,open]);
+ return syncApplicationStatus(g,db);
+}
+export async function announcementsDashboard({g,db,s}){
+ const cfg=await getApplicationConfig(db,g.id);if(!cfg)return '<section id="application-announcements"><h2>Application announcements</h2><p>Run /apply setup or /smp action:setup first.</p></section>';
+ const settings=await guildConfig(db,g.id),ids=statusChannelIds(cfg,settings),open=applicationsOpen(cfg,settings);
+ const opts=id=>'<option value="">Select a channel</option>'+g.channels.cache.filter(ch=>[C.GuildText,C.GuildAnnouncement].includes(ch.type)).map(ch=>`<option value="${e(ch.id)}" ${ch.id===id?'selected':''}>#${e(ch.name)}</option>`).join('');
+ return `<section id="application-announcements"><h2>Application announcements</h2><p>Applications: <strong>${open?'Open':'Closed'}</strong></p><form method="post"><input type="hidden" name="csrf" value="${e(s.csrf)}"><input type="hidden" name="action" value="application-status"><button name="status" value="${open?'close':'open'}">${open?'Close applications':'Open applications'}</button></form><form method="post"><input type="hidden" name="csrf" value="${e(s.csrf)}"><input type="hidden" name="action" value="application-announcements"><label class="field">Status channel<select name="status_channel" required>${opts(ids.status)}</select></label><label class="field">Accepted members channel<select name="accepted_channel" required>${opts(ids.accepted)}</select></label><label class="field">Public acceptance message<textarea name="accepted_message" maxlength="1500" rows="5" required>${e(cfg.accepted_message??defaultAcceptedMessage)}</textarea></label><p class="muted">Use {user}, {server}, and {ign}. The accepted member is always mentioned after acknowledging the rules. Do not include private invites here; use the SMP acceptance DM section instead.</p><button>Save announcement settings</button></form></section>`;
+}
+export async function announcementsAction({g,db,s,form}){
+ const action=form.get('action');if(!['application-announcements','application-status'].includes(action))return false;
+ if(!await guildAdmin(g,s.user.id))throw Error('Administrator permission required');
+ return inLock('status:'+g.id,async()=>{
+  if(action==='application-announcements'){await saveAnnouncements(g,db,{status:form.get('status_channel'),accepted:form.get('accepted_channel'),message:form.get('accepted_message')});return syncApplicationStatus(g,db);}
+  const state=form.get('status');if(!['open','close'].includes(state))throw Error('Invalid application status.');return setApplicationStatus(g,db,state==='open');
+ });
 }
