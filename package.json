@@ -1,6 +1,6 @@
 {
   "name": "star-guard",
-  "version": "2.0.0-beta.11",
+  "version": "2.0.0-beta.12",
   "type": "module",
   "scripts": {
     "start": "node index.mjs",
