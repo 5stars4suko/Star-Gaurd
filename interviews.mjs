@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {SlashCommandBuilder,EmbedBuilder,AttachmentBuilder,ChannelType as C,PermissionFlagsBits as P,MessageFlags,Events} from 'discord.js';
-import {guildAdmin} from './permissions.mjs';
+import {guildAdmin,interactionAdmin} from './permissions.mjs';
 import {escapeHTML as e} from './beta7-policy.mjs';
 import {interviewQuestions,interviewLabels,validInterviewType,compatibleInterview,validateInterviewQuestions,eligibleAnswer,interviewReviewer,transcript} from './interview-policy.mjs';
 const quiet={parse:[]},running=['active','summarizing'];
@@ -79,6 +79,7 @@ export async function installInterviews(client,db,commands){
  CREATE UNIQUE INDEX IF NOT EXISTS sg_interviews_one_running ON sg_interviews(guild,channel) WHERE status IN ('active','summarizing');`);
  commands.push(new SlashCommandBuilder().setName('interview').setDescription('Run an automated application interview').setDMPermission(false)
  .addSubcommand(s=>s.setName('questions').setDescription('Start a question-by-question interview').addStringOption(o=>o.setName('type').setDescription('Question set').setRequired(true).addChoices({name:'mod',value:'mod'},{name:'admin',value:'admin'},{name:'smp',value:'smp'})))
+ .addSubcommand(s=>s.setName('defaults').setDescription('Restore default questions for future interviews (Administrator)').addStringOption(o=>o.setName('type').setDescription('Question set to restore').setRequired(true).addChoices({name:'mod',value:'mod'},{name:'admin',value:'admin'},{name:'smp',value:'smp'})))
  .addSubcommand(s=>s.setName('stop').setDescription('Stop the current automated interview'))
  .addSubcommand(s=>s.setName('resume').setDescription('Repost the current question or complete a saved interview')));
  client.on(Events.MessageCreate,m=>onAnswer(db,m).catch(err=>console.error('Interview processing',err.code||'error')));
@@ -86,6 +87,7 @@ export async function installInterviews(client,db,commands){
   if(!i.isChatInputCommand()||i.commandName!=='interview')return false;
   if(!i.guild)throw Error('Use this command in a server.');
   await i.deferReply({flags:MessageFlags.Ephemeral});
+  if(i.options.getSubcommand()==='defaults'){if(!interactionAdmin(i))throw Error('Administrator permission required.');const kind=i.options.getString('type',true);if(!validInterviewType(kind))throw Error('Invalid interview type.');await db.query('DELETE FROM sg_interview_questions WHERE guild=$1 AND kind=$2',[i.guildId,kind]);await i.editReply({content:interviewLabels[kind]+' questions restored to the '+interviewQuestions[kind].length+' defaults. Active interviews are unchanged.',allowedMentions:quiet});return true;}
   await serial(key(i.guildId,i.channelId),async()=>{
    const t=await verifyReviewer(i,db),action=i.options.getSubcommand();
    let s=await active(db,i.guildId,i.channelId);

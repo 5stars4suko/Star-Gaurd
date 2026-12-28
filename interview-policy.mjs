@@ -35,20 +35,25 @@ export const interviewQuestions={
  ],
  smp:[
   'Why do you want to join Module SMP?',
-  'What makes you different from other applicants?',
+  'What makes you stand out from other applicants?',
   'What previous SMP experience do you have?',
+  'What are your goals for this season?',
+  'How would you contribute to the community?',
   'What type of content do you plan to create?',
-  'How often do you plan to upload or stream SMP content?',
-  'How active do you expect to be on the SMP?',
-  "How would you contribute to the server's community?",
-  'How would you handle a disagreement with another player?',
-  'What would you do if you discovered another player cheating?',
-  'How would you react to losing valuable gear during gameplay?',
-  'What are your long-term goals for the SMP?',
-  'Are you comfortable collaborating with other content creators?',
-  "How would you contribute to the SMP's storylines and events?",
-  'What would you do if another player ruined your recording?',
-  'Why should we choose you over other SMP applicants?'
+  'How often do you plan to upload or stream?',
+  'What is your first content idea for Module SMP?',
+  'How would you make your content unique?',
+  'Are you willing to collaborate with other creators?',
+  'How would you create engaging content during quieter periods?',
+  'What would you do if a recording or stream went wrong?',
+  'How would you react if another player killed you?',
+  'What would you do if your teammate betrayed you?',
+  'How would you handle a conflict between yourself and another player?',
+  'What would you do if you discovered an exploitable bug?',
+  'How would you handle losing progress or valuable items?',
+  'How would you separate in-game rivalry from personal conflicts?',
+  'How active can you realistically be throughout the season?',
+  'Why should we choose you as a Module SMP member?'
  ]
 };
 export const interviewLabels={mod:'Moderator',admin:'Administrator',smp:'SMP member'};

@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applicationForms,activeStates,nextState,staffAllowed,canAcknowledge,validateAnswers} from './application-flow.mjs';
-test('three advertised choices and independent five-question forms',()=>{
- assert.deepEqual(Object.keys(applicationForms),['video','streamer','written']);
- assert.deepEqual(Object.values(applicationForms).map(f=>f.chance),[50,45,5]);
+import {applicationForms,isApplicationType,storedApplicationForm,activeStates,nextState,staffAllowed,canAcknowledge,validateAnswers} from './application-flow.mjs';
+test('two supported application choices and independent five-question forms',()=>{
+ assert.deepEqual(Object.keys(applicationForms),['video','streamer']);
+ assert.equal(isApplicationType('video'),true);assert.equal(isApplicationType('streamer'),true);assert.equal(isApplicationType('written'),false);assert.equal(isApplicationType('__proto__'),false);
+ assert.equal(storedApplicationForm('written').questions.length,5);
+ assert.equal(storedApplicationForm('unknown'),null);
  for(const f of Object.values(applicationForms)){assert.equal(f.questions.length,5);for(const [id,label,placeholder] of f.questions){assert.ok(id.length<=100&&label.length<=45&&placeholder.length<=100);}}
  assert.notDeepEqual(applicationForms.video.questions,applicationForms.streamer.questions);
 });
@@ -39,7 +41,7 @@ test('validate required responses, correct links, usernames and maximum lengths'
  assert.throws(()=>validateAnswers('video',{...video,why:''}));
  assert.throws(()=>validateAnswers('video',{...video,plans:'x'.repeat(701)}));
  assert.equal(validateAnswers('streamer',{ign:'Player',stream:'https://example.com/live',clip:'https://example.com/clip',schedule:'Weekly',why:'Community'}),true);
- assert.equal(validateAnswers('written',{ign:'Player',why:'Community',experience:'Prior SMP',plans:'Build',availability:'Weekends'}),true);
+ assert.throws(()=>validateAnswers('written',{ign:'Player',why:'Community',experience:'Prior SMP',plans:'Build',availability:'Weekends'}),/Only Video and Streamer/);
 });
 test('active states include rule acknowledgment and creation but not terminal decisions',()=>{
  assert.deepEqual(activeStates,['creating','pending','interview','awaiting_rules']);
